@@ -640,6 +640,180 @@ def render_api_settings_page() -> None:
                     )
                 else:
                     st.error(f"Connection test failed: {res.error}")
+def render_weather_page() -> None:
+    """Render Feature 2: Weather forecast using Open-Meteo."""
+    st.title("🌦️ Weather Forecast")
+    st.caption("Retrieve real-time conditions and a 5-day forecast from Open-Meteo (no API key required).")
+
+    explorer_city = st.session_state.get("selected_city")
+    if explorer_city:
+        if st.button(f"Load Weather for Selected City ({explorer_city['name']})"):
+            st.session_state["weather_selected_city"] = {
+                "name": explorer_city["name"],
+                "label": explorer_city["label"],
+                "latitude": explorer_city["latitude"],
+                "longitude": explorer_city["longitude"],
+            }
+            _load_weather_into_state(explorer_city["latitude"], explorer_city["longitude"])
+
+    with st.form("weather_search_form"):
+        city_input = st.text_input("Or Search Any City", placeholder="e.g., Berlin, Vienna, Tokyo")
+        search_btn = st.form_submit_button("Get Weather")
+
+    if search_btn:
+        with st.spinner("Geocoding city via Open-Meteo..."):
+            geo_res = geocode_city(city_input, count=5)
+        if not geo_res.ok:
+            st.error(geo_res.error)
+        elif not geo_res.data:
+            st.info("No matching city found on Open-Meteo.")
+            st.session_state["weather_city_results"] = []
+        else:
+            st.session_state["weather_city_results"] = geo_res.data
+            first = geo_res.data[0]
+            st.session_state["weather_selected_city"] = first
+            _load_weather_into_state(first["latitude"], first["longitude"])
+
+    weather_matches = st.session_state.get("weather_city_results") or []
+    if len(weather_matches) > 1:
+        labels = [c["label"] for c in weather_matches]
+        current_w_city = st.session_state.get("weather_selected_city")
+        idx = labels.index(current_w_city["label"]) if current_w_city and current_w_city.get("label") in labels else 0
+        picked_label = st.selectbox("Select City Match", labels, index=idx)
+        picked_city = weather_matches[labels.index(picked_label)]
+        if current_w_city != picked_city:
+            st.session_state["weather_selected_city"] = picked_city
+            _load_weather_into_state(picked_city["latitude"], picked_city["longitude"])
+
+    forecast = st.session_state.get("weather_forecast")
+    w_city = st.session_state.get("weather_selected_city")
+    if not forecast or not w_city:
+        return
+
+    current = forecast["current"]
+    suggestion = forecast["suggestion"]
+
+    st.subheader(f"Current Weather in {w_city.get('label', w_city.get('name', 'City'))}")
+    m1, m2, m3, m4 = st.columns(4)
+    temp_val = f"{current['temperature']} °C" if current.get("temperature") is not None else "N/A"
+    hum_val = f"{current['humidity']} %" if current.get("humidity") is not None else "N/A"
+    wind_val = f"{current['wind_speed']} km/h" if current.get("wind_speed") is not None else "N/A"
+
+    m1.metric("Temperature", temp_val)
+    m2.metric("Condition", f"{current['icon']} {current['condition']}")
+    m3.metric("Humidity", hum_val)
+    m4.metric("Wind Speed", wind_val)
+    st.caption(f"Observation time: {current.get('time', '-') } ({forecast.get('timezone', 'auto')})")
+
+    if suggestion["category"] == "outdoor":
+        st.success(f"**Activity Suggestion:** {suggestion['message']} — {suggestion['reason']}")
+    else:
+        st.info(f"**Activity Suggestion:** {suggestion['message']} — {suggestion['reason']}")
+
+    daily = forecast.get("daily") or []
+    if daily:
+        st.subheader("Upcoming Days Forecast")
+        table_rows = [
+            {
+                "Date": day["date"],
+                "Condition": f"{day['icon']} {day['condition']}",
+                "Min Temp (°C)": day["temp_min"],
+                "Max Temp (°C)": day["temp_max"],
+                "Precipitation (mm)": day["precipitation_sum"],
+            }
+            for day in daily
+        ]
+        st.dataframe(pd.DataFrame(table_rows), hide_index=True, width="stretch")
+
+        fig = go.Figure()
+        fig.add_trace(
+            go.Scatter(
+                x=[d["date"] for d in daily],
+                y=[d["temp_max"] for d in daily],
+                mode="lines+markers",
+                name="Max Temp (°C)",
+                line=dict(color="#1E3A5F", width=2),
+            )
+        )
+        fig.add_trace(
+            go.Scatter(
+                x=[d["date"] for d in daily],
+                y=[d["temp_min"] for d in daily],
+                mode="lines+markers",
+                name="Min Temp (°C)",
+                line=dict(color="#2563EB", width=2, dash="dot"),
+            )
+        )
+        fig.update_layout(
+            title="Daily Temperature Forecast (°C)",
+            xaxis_title="Date",
+            yaxis_title="Temperature (°C)",
+            height=320,
+            margin=dict(l=20, r=20, t=45, b=20),
+        )
+        st.plotly_chart(fig, width="stretch")
+
+def render_currency_converter_page() -> None:
+    """Render Feature 4: Currency Converter using Frankfurter v2."""
+    st.title("💱 Currency Converter")
+    st.caption("Convert amounts using live reference exchange rates from Frankfurter v2 (no API key required).")
+
+    currencies_res = _cached_currencies()
+    if not currencies_res.ok or not currencies_res.data:
+        _cached_currencies.clear()
+        st.error(currencies_res.error or "Unable to load currency list from Frankfurter.")
+        if st.button("Retry Loading Currencies"):
+            st.rerun()
+        return
+
+    currencies = currencies_res.data
+    codes = [c["iso_code"] for c in currencies]
+    name_map = {c["iso_code"]: f"{c['iso_code']} – {c['name']}" for c in currencies}
+
+    default_base_idx = codes.index("EUR") if "EUR" in codes else 0
+    default_target_idx = codes.index("USD") if "USD" in codes else min(1, len(codes) - 1)
+
+    with st.form("currency_form"):
+        col1, col2, col3 = st.columns(3)
+        with col1:
+            base_currency = st.selectbox(
+                "Source Currency",
+                options=codes,
+                index=default_base_idx,
+                format_func=lambda c: name_map[c],
+            )
+        with col2:
+            target_currency = st.selectbox(
+                "Destination Currency",
+                options=codes,
+                index=default_target_idx,
+                format_func=lambda c: name_map[c],
+            )
+        with col3:
+            amount = st.number_input("Amount", min_value=0.0, value=100.0, step=10.0)
+
+        convert_btn = st.form_submit_button("Convert")
+
+    if convert_btn:
+        with st.spinner("Fetching reference exchange rate..."):
+            conv_res = convert_currency(base_currency, target_currency, amount)
+        if not conv_res.ok:
+            st.error(conv_res.error)
+        else:
+            st.session_state["currency_result"] = conv_res.data
+
+    res = st.session_state.get("currency_result")
+    if res:
+        st.subheader("Conversion Result")
+        c1, c2, c3 = st.columns(3)
+        c1.metric("Converted Amount", f"{res['converted_amount']:.2f} {res['target']}")
+        c2.metric("Reference Rate", f"1 {res['base']} = {res['rate']:.4f} {res['target']}")
+        c3.metric("Rate Date", res["date"])
+
+        st.info(
+            "Reference exchange rates are provided by Frankfurter from central bank data and "
+            "are **not guaranteed bank or card rates**."
+        )
 
 def main() -> None:
     """Main Streamlit application entrypoint."""
@@ -663,6 +837,10 @@ def main() -> None:
         render_api_inspector_page()
     elif page == "API Settings":
         render_api_settings_page()
+    elif page == "Weather":
+        render_weather_page()
+    elif page == "Currency Converter":
+        render_currency_converter_page()
 
 
 
