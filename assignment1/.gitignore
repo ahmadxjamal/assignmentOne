@@ -21,4 +21,4 @@ htmlcov/
 Thumbs.db
 *.log
 
-../.vscode
+../.vscode/
