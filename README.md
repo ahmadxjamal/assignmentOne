@@ -2,9 +2,12 @@ DayTrip – Smart City Explorer
 A lightweight Python and Streamlit web application built for a Web Services Technologies course assignment. It demonstrates real-time consumption of multiple public RESTful APIs, JSON parsing, environment-based API key configuration, HTTP error handling, and live API inspection.
 
 Group Members
+
 Member	Name	Student ID
 1	Ahmad Jamal	1202684
+
 2	Essa Hannoun	1210871
+
 
 Course: COM4381 Web Services Technologies, Birzeit University, 1st Semester 2026/2027, Assignment 1
 
